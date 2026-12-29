@@ -52,7 +52,8 @@
     <button id="bRedo" class="ico" data-i-title="重做（Ctrl+Y）"><span data-ic="redo-2"></span></button>
     <span class="sp"></span>
     <button id="bLibM" class="only-m"><span data-ic="layers"></span><span data-i>素材</span></button>
-    <button id="bInterp"><span data-ic="wand-sparkles"></span><span data-i>智慧補幀</span></button>
+    <label class="tog" data-i-title="預設只照順序播放原圖，勾選後才會出現「智慧補幀」按鈕"><input type="checkbox" id="cInterp"><span data-i>開啟智慧補幀</span></label>
+    <button id="bInterp" hidden><span data-ic="wand-sparkles"></span><span data-i>智慧補幀</span></button>
     <button id="bCaps" class="ico" data-i-title="這台裝置能做什麼"><span data-ic="cpu"></span></button>
     <button id="bTheme" class="ico" data-i-title="深色／淺色"><span data-ic="sun"></span></button>
     <button id="bExport" class="pri"><span data-ic="download"></span><span data-i>輸出</span></button>
@@ -257,7 +258,7 @@
   <li>用「檔名排序」照 1、2、10 的順序排好；或在下面的時間軸拖曳調整，Shift／Ctrl 可以多選一起移動，鎖定的幀排序時不會動。</li>
   <li>順序亂掉的話，排序選單還有「相似度排序」（照畫面接近程度）和「姿勢排序」（照人物動作），可以先在「這一幀」設好起點和終點。</li>
   <li>右邊「動畫設定」調每秒幾張；「這一幀」可以單獨調顯示時間、位置、縮放、旋轉，或用基礎對齊、特徵點對齊修正晃動。開洋蔥皮可以看到前後幀。</li>
-  <li>按「智慧補幀」在每兩張中間補 1、3 或 7 張新畫面。有顯示卡（WebGPU）的電腦用 AI 補幀，幾秒就好；沒有的話建議用光流。動作差太多的段落會標紅框，那裡最好補一張原始圖片。</li>
+  <li>預設只照你排的順序播放原圖、不補幀。想讓動作更順，勾選上方「開啟智慧補幀」再按「智慧補幀」，在每兩張中間補 1、3 或 7 張新畫面（細線、動作幅度很大的圖補出來可能會怪，可以用「比較」看原圖）。有顯示卡（WebGPU）的電腦用 AI 補幀，幾秒就好；沒有的話建議用光流。動作差太多的段落會標紅框，那裡最好補一張原始圖片。</li>
   <li>按「輸出」選 MP4、WebM、GIF 或 PNG 序列。專案會自動存在這台裝置，下次打開還在。</li>
 </ol>
 <footer>圖片、排序、補幀、動畫合成和輸出全部在你的瀏覽器裡處理，不會上傳任何圖片，也不呼叫任何遠端 AI。AI 補幀用 RIFE v4.9（MIT，hzwer／Practical-RIFE）＋ onnxruntime-web（MIT），姿勢排序用 MediaPipe Pose Landmarker（Apache-2.0），光流補幀和特徵點對齊用 OpenCV.js（Apache-2.0），影片封裝用 Mediabunny（MPL-2.0），PNG 打包用 fflate（MIT），圖示是 Lucide（ISC）。<a href="licenses.html">第三方授權</a></footer>

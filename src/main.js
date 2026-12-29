@@ -919,6 +919,14 @@ $('#bCaps').onclick = async () => {
 $('#cClose').onclick = () => $('#dlgCaps').close();
 function applyTheme() { const light = pref.get('theme', 'dark') === 'light'; root.classList.toggle('light', light); $('#bTheme').innerHTML = icon(light ? 'moon' : 'sun'); }
 $('#bTheme').onclick = () => { pref.set('theme', pref.get('theme', 'dark') === 'light' ? 'dark' : 'light'); applyTheme(); };
+// 智慧補幀預設關（12-29 主人定：預設只排順序、照原圖播放，使用者自己勾選才補幀）；勾選狀態記在這台裝置
+function applyInterpOpt() { const on = pref.get('interp', '0') === '1'; $('#cInterp').checked = on; $('#bInterp').hidden = !on; }
+$('#cInterp').onchange = () => {
+  const on = $('#cInterp').checked; pref.set('interp', on ? '1' : '0'); applyInterpOpt();
+  if (on) toast(t('已開啟智慧補幀：按上方「智慧補幀」在兩張圖中間補新畫面'));
+  else if (frames().some((f) => f.kind === 'gen')) toast(t('已關閉智慧補幀。已經補好的幀還在，不要的話可以從時間軸移除。'));
+};
+applyInterpOpt();
 
 // ---------- 專案變動 → 重畫 ----------
 store.on((what) => {
