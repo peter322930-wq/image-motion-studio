@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>第三方授權 Third-party licenses</title>
+<meta name="description" content="圖片序列動畫工作室用到的開源程式和模型，以及它們的授權。">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c0a08">
+<link rel="stylesheet" href="lib/works.css">
+<script>/* 語言：網址 ?lang=en｜ja｜ko｜zh-Hans，沒指定就跟著瀏覽器 / language: ?lang=…, otherwise the browser's */
+(function(){var q=new URLSearchParams(location.search).get('lang'),n=(navigator.language||'').toLowerCase(),L=q||(/^zh-(cn|sg|hans)/.test(n)?'zh-Hans':/^zh/.test(n)?'zh-Hant':/^ja/.test(n)?'ja':/^ko/.test(n)?'ko':/^en/.test(n)?'en':'zh-Hant');window.WJ_LANG=L;})();</script>
+<style>
+  .lic { max-width: 860px; margin: 0 auto; }
+  .lic table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; }
+  .lic th, .lic td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line, #2a2520); vertical-align: top; line-height: 1.6; }
+  .lic th { white-space: nowrap; }
+  .lic td.n { white-space: nowrap; font-weight: 600; }
+  @media (max-width: 640px) { .lic table, .lic tbody, .lic tr, .lic td, .lic th { display: block; } .lic thead { display: none; } .lic tr { padding: 8px 0; border-bottom: 1px solid var(--line, #2a2520); } .lic td { border: 0; padding: 2px 0; } }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="tag"><a href="index.html">圖片序列動畫工作室</a></div>
+  <h1>第三方授權</h1>
+  <p class="lead">這個工具用到下面這些開源程式和模型，全部自己架在本站，在你的瀏覽器裡執行，不連到別的伺服器。</p>
+</div></header>
+<main class="wrap lic">
+<table>
+<thead><tr><th>名稱</th><th>用在哪裡</th><th>授權</th></tr></thead>
+<tbody>
+<tr><td class="n" translate="no">RIFE v4.9</td><td>AI 補幀的模型。演算法是 Megvii 的 RIFE（ECCV 2022），權重來自 hzwer／Practical-RIFE，ONNX 轉檔來自 yuvraj108c／rife-onnx。</td><td><a href="vendor/rife/rife49.LICENSE.txt" translate="no">MIT</a></td></tr>
+<tr><td class="n" translate="no">onnxruntime-web 1.31.1</td><td>在瀏覽器裡跑 AI 模型（WebGPU／WebAssembly）。Microsoft。</td><td><a href="vendor/ort/LICENSE.txt" translate="no">MIT</a></td></tr>
+<tr><td class="n" translate="no">OpenCV.js 4.10.0</td><td>光流補幀（Farnebäck）和特徵點對齊（ORB）。</td><td><a href="vendor/opencv/LICENSE.txt" translate="no">Apache-2.0</a></td></tr>
+<tr><td class="n" translate="no">MediaPipe Tasks Vision 1.5.0</td><td>姿勢排序用的人體姿勢偵測程式。Google。</td><td><a href="vendor/mediapipe/LICENSE.txt" translate="no">Apache-2.0</a></td></tr>
+<tr><td class="n" translate="no">Pose Landmarker Lite</td><td>姿勢排序用的模型（BlazePose GHUM 3D）。Google 模型卡寫明授權。</td><td><span translate="no">Apache-2.0</span></td></tr>
+<tr><td class="n" translate="no">Mediabunny</td><td>把畫面封裝成 MP4、WebM 檔。</td><td><a href="lib/mediabunny.LICENSE" translate="no">MPL-2.0</a></td></tr>
+<tr><td class="n" translate="no">fflate</td><td>把 PNG 序列打包成 ZIP。</td><td><a href="lib/fflate.LICENSE" translate="no">MIT</a></td></tr>
+<tr><td class="n" translate="no">Lucide</td><td>介面圖示。</td><td><a href="https://lucide.dev/license" rel="noopener" translate="no">ISC</a></td></tr>
+</tbody>
+</table>
+<p>GIF 編碼、相似度排序、補幀前後的處理和整個編輯器是無界自己寫的。這些程式和模型的著作權屬於各自的作者。</p>
+<footer><a href="index.html">← 回圖片序列動畫工作室</a></footer>
+</main>
+</body>
+</html>

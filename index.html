@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>圖片序列動畫工作室 Image Motion Studio</title>
+<meta name="description" content="把一串圖片排好順序、對齊，用本機 AI（RIFE）補上中間畫面，輸出成 MP4、WebM、GIF 或 PNG 序列。全部在你的瀏覽器裡處理，圖片不會上傳，不用登入。">
+<meta name="theme-color" content="#0c0a08">
+<link rel="stylesheet" href="lib/works.css">
+<link rel="stylesheet" href="css/app.css?v=1">
+<script>/* 語言：網址 ?lang=en｜ja｜ko｜zh-Hans，沒指定就跟著瀏覽器 / language: ?lang=…, otherwise the browser's */
+(function(){var q=new URLSearchParams(location.search).get('lang'),n=(navigator.language||'').toLowerCase(),L=q||(/^zh-(cn|sg|hans)/.test(n)?'zh-Hans':/^zh/.test(n)?'zh-Hant':/^ja/.test(n)?'ja':/^ko/.test(n)?'ko':/^en/.test(n)?'en':'zh-Hant');window.WJ_LANG=L;})();</script>
+<style>
+  main.wrap { max-width:1500px; }
+  .ims-how { max-width:900px; margin:18px auto 0; padding-left:1.2em; line-height:1.75; }
+  /* 12-29 主人：桌機要捲才看得到時間軸 → 頁首縮小，編輯器高度＝畫面剩下的高度（main.js 算 --ims-h） */
+  @media (min-width:861px) {
+    header { padding:14px 0 10px; }
+    header .wrap { max-width:1500px; }
+    header h1 { font-size:24px; margin:4px 0 4px; }
+    header .lead { font-size:14px; line-height:1.5; }
+  }
+</style>
+</head>
+<body data-share-name="圖片序列動畫工作室">
+<header><div class="wrap">
+  <div class="tag">工具</div>
+  <h1>圖片序列動畫工作室</h1>
+  <p class="lead">把一串圖片排好順序、對齊，用本機 AI 補上中間畫面，做成順暢的動畫，輸出 MP4、WebM、GIF 或 PNG 序列。全部在你的瀏覽器裡處理，圖片不會上傳，不用登入。</p>
+</div></header>
+
+<main class="wrap">
+<div id="ims" class="ims" translate="no">
+  <div class="ims-top">
+    <button id="bProj" class="pname" data-i-title="專案"><span data-ic="folder-open"></span><span id="pName"></span></button>
+    <span id="saveState" class="save"></span>
+    <span class="sep"></span>
+    <button id="bImport" class="pri"><span data-ic="image-plus"></span><span data-i>匯入圖片</span></button>
+    <input id="fileIn" type="file" accept="image/*,.png,.jpg,.jpeg,.webp,.bmp,.avif,.gif" multiple hidden>
+    <select id="sortSel" data-i-aria="排序方式">
+      <option value="name" data-i>檔名排序（1、2、10）</option>
+      <option value="time" data-i>拍攝／修改時間排序</option>
+      <option value="sim" data-i>相似度排序（整體畫面）</option>
+      <option value="shape" data-i>相似度排序（輪廓為主）</option>
+      <option value="pose" data-i>姿勢排序（人物動作）</option>
+      <option value="reverse" data-i>反轉順序</option>
+      <option value="check" data-i>只檢查銜接（不排序）</option>
+    </select>
+    <button id="bSort"><span data-ic="arrow-down-a-z"></span><span data-i>排序</span></button>
+    <span class="sep hide-m"></span>
+    <button id="bUndo" class="ico" data-i-title="撤銷（Ctrl+Z）"><span data-ic="undo-2"></span></button>
+    <button id="bRedo" class="ico" data-i-title="重做（Ctrl+Y）"><span data-ic="redo-2"></span></button>
+    <span class="sp"></span>
+    <button id="bLibM" class="only-m"><span data-ic="layers"></span><span data-i>素材</span></button>
+    <button id="bInterp"><span data-ic="wand-sparkles"></span><span data-i>智慧補幀</span></button>
+    <button id="bCaps" class="ico" data-i-title="這台裝置能做什麼"><span data-ic="cpu"></span></button>
+    <button id="bTheme" class="ico" data-i-title="深色／淺色"><span data-ic="sun"></span></button>
+    <button id="bExport" class="pri"><span data-ic="download"></span><span data-i>輸出</span></button>
+  </div>
+
+  <aside class="ims-lib" id="libPane">
+    <h3><span data-i>素材庫</span> <span id="libCount" class="mute"></span></h3>
+    <div id="drop" class="drop"><span data-ic="upload"></span><br><span data-i>點這裡選圖片，或把圖片拖進來</span><br><span class="small" data-i>PNG、JPG、WebP、BMP、AVIF</span></div>
+    <div class="libbar">
+      <button id="bDemo" class="small"><span data-ic="sparkles"></span><span data-i>載入範例</span></button>
+      <button id="bDedup" class="small" hidden><span data-ic="copy-x"></span><span data-i>移除重複</span></button>
+    </div>
+    <div id="lib"></div>
+  </aside>
+
+  <section class="ims-view" id="viewPane">
+    <div class="stage" id="stage">
+      <canvas id="cv" width="640" height="360"></canvas>
+      <div class="empty" id="empty">
+        <b data-i>先匯入一串圖片</b>
+        <span data-i>例如角色動作的每一張、手繪逐格、連拍照片。也可以先載入範例試試看。</span>
+        <div class="row2"><button id="bImport2" class="pri"><span data-ic="image-plus"></span><span data-i>匯入圖片</span></button> <button id="bDemo2"><span data-ic="sparkles"></span><span data-i>載入範例</span></button></div>
+      </div>
+      <div class="badge" id="badge" hidden></div>
+    </div>
+    <div class="transport">
+      <button id="bFirst" class="ico" data-i-title="回到開頭"><span data-ic="skip-back"></span></button>
+      <button id="bPrev" class="ico" data-i-title="上一幀（←）"><span data-ic="chevron-left"></span></button>
+      <button id="bPlay" class="ico pri" data-i-title="播放／暫停（空白鍵）"><span data-ic="play"></span></button>
+      <button id="bNext" class="ico" data-i-title="下一幀（→）"><span data-ic="chevron-right"></span></button>
+      <button id="bLast" class="ico" data-i-title="跳到結尾"><span data-ic="skip-forward"></span></button>
+      <input id="scrub" type="range" min="0" max="1000" value="0" step="1" data-i-aria="時間">
+      <span class="tc" id="tc">0:00.00 / 0:00.00</span>
+      <select id="speedSel" data-i-aria="播放速度">
+        <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option>
+      </select>
+      <button id="bCompare" class="ico" data-i-title="比較：暫時不看補幀產生的幀"><span data-ic="eye-off"></span></button>
+    <button id="bOnion" class="ico" data-i-title="洋蔥皮：半透明顯示前後幀"><span data-ic="layers"></span></button>
+      <button id="bFull" class="ico" data-i-title="全螢幕"><span data-ic="maximize"></span></button>
+    </div>
+  </section>
+
+  <aside class="ims-side" id="sidePane">
+    <div class="tabs">
+      <button id="tabFrame" class="on" data-i>這一幀</button>
+      <button id="tabAnim" data-i>動畫設定</button>
+    </div>
+    <section id="pFrame">
+      <div class="note" id="frameInfo"></div>
+      <div class="box">
+        <div class="fr"><label data-i>顯示時間</label><input type="number" id="fMs" min="10" max="60000" step="10"><span class="small mute" data-i>毫秒</span></div>
+        <label class="small"><input type="checkbox" id="fMsAuto"> <span data-i>跟著「每秒張數」</span></label>
+      </div>
+      <div class="box">
+        <h3 data-i>位置與大小</h3>
+        <div class="fr"><label>X</label><input type="range" id="fX" min="-0.6" max="0.6" step="0.001"><input type="number" id="fXn" step="0.1"></div>
+        <div class="fr"><label>Y</label><input type="range" id="fY" min="-0.6" max="0.6" step="0.001"><input type="number" id="fYn" step="0.1"></div>
+        <div class="fr"><label data-i>縮放</label><input type="range" id="fS" min="0.1" max="4" step="0.01"><input type="number" id="fSn" step="1"></div>
+        <div class="fr"><label data-i>旋轉</label><input type="range" id="fR" min="-180" max="180" step="0.5"><input type="number" id="fRn" step="1"></div>
+        <div class="note" data-i>X、Y 是畫面寬高的百分比，縮放是百分比，旋轉是角度。也可以在預覽畫面上直接拖曳移動。</div>
+        <div class="row2">
+          <button id="bResetT" class="small"><span data-ic="rotate-ccw"></span><span data-i>重設</span></button>
+          <button id="bCopyT" class="small"><span data-ic="copy"></span><span data-i>套用到選取的幀</span></button>
+        </div>
+      </div>
+      <div class="box">
+        <h3 data-i>基礎對齊（套用到選取的幀）</h3>
+        <div class="row2">
+          <button id="bAlCenter" class="small"><span data-ic="crosshair"></span><span data-i>內容置中</span></button>
+          <button id="bAlFeet" class="small"><span data-ic="footprints"></span><span data-i>腳底對齊</span></button>
+          <button id="bAlRef" class="small"><span data-ic="scan"></span><span data-i>對齊目前這幀</span></button>
+        </div>
+        <div class="row2"><button id="bAlFeat" class="small"><span data-ic="scan-search"></span><span data-i>特徵點對齊到目前這幀</span></button></div>
+        <div class="note" data-i>特徵點對齊：找兩張圖共同的特徵點（大多是背景），修正鏡頭的位移、縮放、旋轉，角色本身的動作會保留。第一次用要下載約 10 MB 的 OpenCV。</div>
+        <div class="note" data-i>依每張圖的內容範圍（透明圖看不透明的部分，其他看跟四個角背景色不同的部分）移動和縮放。背景很雜的照片可能抓不準，抓不準的幀會略過。</div>
+      </div>
+      <div class="box">
+        <h3 data-i>自動排序的起點／終點</h3>
+        <div class="row2">
+          <button id="bSetStart" class="small"><span data-ic="flag"></span><span data-i>設成起點</span></button>
+          <button id="bSetEnd" class="small"><span data-ic="flag"></span><span data-i>設成終點</span></button>
+        </div>
+        <div class="note" id="pinInfo"></div>
+      </div>
+      <div class="box">
+        <h3 data-i>切到下一張的過渡</h3>
+        <div class="fr"><label data-i>效果</label><select id="fTr">
+          <option value="cut" data-i>直接切換</option><option value="fade" data-i>淡入淡出</option><option value="dip" data-i>先暗再亮</option>
+          <option value="slide" data-i>滑入</option><option value="push" data-i>推移</option><option value="zoom" data-i>縮放</option><option value="wipe" data-i>擦除</option>
+        </select><span></span></div>
+        <div class="fr"><label data-i>長度</label><input type="number" id="fTrMs" min="0" max="10000" step="10"><span class="small mute" data-i>毫秒</span></div>
+        <div class="warn" data-i>基礎過渡只是把兩張圖疊在一起或移動，不是智慧補幀，不會產生新的動作畫面。</div>
+        <button id="bTrAll" class="small"><span data-ic="copy"></span><span data-i>套用到選取的幀</span></button>
+      </div>
+    </section>
+    <section id="pAnim" hidden>
+      <div class="box">
+        <div class="fr"><label data-i>每秒張數</label><input type="number" id="aFps" min="0.2" max="60" step="0.5"><span class="small mute">fps</span></div>
+        <div class="row2" id="fpsPresets"></div>
+        <div class="note" id="aFpsNote"></div>
+      </div>
+      <div class="box">
+        <h3 data-i>畫面</h3>
+        <div class="fr"><label data-i>尺寸</label><select id="aSize"><option value="auto" data-i>跟第一張圖一樣</option><option value="custom" data-i>自訂</option></select><span></span></div>
+        <div class="row2" id="aSizeCustom" hidden><input type="number" id="aW" min="16" max="4096"> × <input type="number" id="aH" min="16" max="4096"></div>
+        <div class="fr"><label data-i>放進畫面</label><select id="aFit"><option value="contain" data-i>完整放進（留邊）</option><option value="cover" data-i>填滿（裁切）</option><option value="none" data-i>原始大小</option></select><span></span></div>
+        <div class="fr"><label data-i>背景色</label><input type="color" id="aBg"><label class="small"><input type="checkbox" id="aTrans"> <span data-i>透明背景</span></label></div>
+        <div class="note" data-i>透明背景只有 PNG 序列和 GIF 會保留；MP4 會用背景色。</div>
+      </div>
+      <div class="box">
+        <h3 data-i>播放</h3>
+        <div class="fr"><label data-i>播放方式</label><select id="aMode"><option value="loop" data-i>循環</option><option value="once" data-i>播一次</option><option value="pingpong" data-i>往返</option></select><span></span></div>
+        <div class="fr"><label data-i>洋蔥皮</label><input type="range" id="aOnion" min="0.1" max="0.8" step="0.05"><span></span></div>
+      </div>
+    </section>
+  </aside>
+
+  <section class="ims-tl">
+    <div class="tlbar">
+      <span class="sel" id="selInfo"></span>
+      <button id="bMulti" class="small" data-i-title="開了以後點一下＝加選／取消（手機用）"><span data-i>多選</span></button>
+      <button id="bDel" class="ico small" data-i-title="刪除（Delete）"><span data-ic="trash"></span></button>
+      <button id="bDup" class="ico small" data-i-title="複製一份"><span data-ic="copy"></span></button>
+      <button id="bRev" class="ico small" data-i-title="反轉選取區間"><span data-ic="arrow-left-right"></span></button>
+      <button id="bLock" class="ico small" data-i-title="鎖定位置（排序時不動）"><span data-ic="lock"></span></button>
+      <button id="bDelGen" class="ico small" data-i-title="移除補幀產生的幀（有選取就只移除選取範圍）"><span data-ic="eraser"></span></button>
+      <button id="bReplace" class="ico small" data-i-title="換一張圖"><span data-ic="replace"></span></button>
+      <button id="bMoveL" class="ico small" data-i-title="往前移"><span data-ic="chevron-left"></span></button>
+      <button id="bMoveR" class="ico small" data-i-title="往後移"><span data-ic="chevron-right"></span></button>
+      <input id="replaceIn" type="file" accept="image/*" hidden>
+      <span class="small mute" id="tlHint" data-i>拖曳排順序；Shift／Ctrl 多選；手機長按再拖</span>
+      <span class="legend"><span><i style="background:var(--line)"></i><span data-i>原始圖片</span></span><span><i style="background:var(--gen)"></i><span data-i>補幀產生</span></span><span><i style="background:var(--acc)"></i><span data-i>過渡</span></span></span>
+    </div>
+    <div class="strip" id="tl"></div>
+  </section>
+
+  <dialog id="dlgExport">
+    <h2 data-i>輸出動畫</h2>
+    <div class="fr"><label data-i>格式</label><select id="eFmt"></select></div>
+    <div class="note small" id="eFmtNote"></div>
+    <div class="fr"><label data-i>解析度</label><select id="eRes"><option value="orig" data-i>跟畫面設定一樣</option><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K</option></select></div>
+    <div class="fr"><label data-i>輸出 FPS</label><select id="eFps"><option>6</option><option>12</option><option>15</option><option>24</option><option>30</option><option>60</option></select></div>
+    <div class="fr"><label data-i>品質</label><select id="eQ"><option value="0.4" data-i>小檔案</option><option value="0.7" data-i>標準</option><option value="0.9" data-i>高畫質</option></select></div>
+    <div class="fr" id="eLoopRow"><label data-i>重播次數</label><select id="eLoops"><option value="0" data-i>無限循環</option><option value="1" data-i>播一次</option><option value="3" data-i>3 次</option></select></div>
+    <div class="fr"><label data-i>範圍</label><select id="eRange"><option value="all" data-i>全部</option><option value="sel" data-i>只有選取的幀</option></select></div>
+    <div class="note" id="eSum"></div>
+    <div id="eProg" hidden><div class="meter"><i></i></div><div class="small mute" id="eProgT"></div></div>
+    <div class="acts">
+      <button id="eCancel" data-i>關閉</button>
+      <button id="eGo" class="pri"><span data-ic="download"></span><span data-i>開始輸出</span></button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgInterp">
+    <h2 data-i>智慧補幀</h2>
+    <div class="note" data-i>在兩張原始圖片中間產生新的中間畫面，讓動作更順。原始圖片不會被改，補出來的幀可以隨時刪掉或重新產生。</div>
+    <div class="fr"><label data-i>補幀方式</label><select id="iEng">
+      <option value="ai" data-i>AI 補幀（RIFE v4.9，本機執行）</option>
+      <option value="flow" data-i>光流（OpenCV Farnebäck）</option>
+    </select></div>
+    <div class="note small" id="iEngNote"></div>
+    <div class="fr" id="iFbRow"><label></label><label class="small"><input type="checkbox" id="iFb" checked> <span data-i>AI 追不到動作的段落，自動改用光流再試一次</span></label></div>
+    <div class="fr"><label data-i>倍率</label><select id="iMul">
+      <option value="1" data-i>2 倍（每段插 1 張）</option><option value="3" data-i>4 倍（每段插 3 張）</option><option value="7" data-i>8 倍（每段插 7 張）</option><option value="c" data-i>自訂張數</option>
+    </select><input type="number" id="iN" min="1" max="15" value="2" hidden></div>
+    <div class="fr"><label data-i>時間</label><select id="iKeep">
+      <option value="keep" data-i>維持總長度（畫面更順）</option><option value="slow" data-i>慢動作（影片變長）</option>
+    </select></div>
+    <div class="fr"><label data-i>範圍</label><select id="iRange"><option value="all" data-i>全部區間</option><option value="sel" data-i>選取的區間</option></select></div>
+    <div class="fr"><label data-i>已補過的</label><select id="iRedo"><option value="skip" data-i>跳過</option><option value="redo" data-i>重新產生</option></select></div>
+    <div class="note" id="iSum"></div>
+    <div class="warn" data-i>補幀是依畫面裡東西的移動方向算出中間畫面（不是淡入淡出）。動作跨度太大（例如站著直接變成坐著）、有東西被擋住或突然出現時會變形、糊掉或重影，系統會量每一段的結果，算不好的標紅框警告，建議補上原始圖片或改成直接切換。</div>
+    <div id="iProg" hidden><div class="meter"><i></i></div><div class="small mute" id="iProgT"></div></div>
+    <div class="acts">
+      <button id="iCancel" data-i>關閉</button>
+      <button id="iGo" class="pri"><span data-ic="wand-sparkles"></span><span data-i>開始補幀</span></button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgProj">
+    <h2 data-i>專案</h2>
+    <div class="note" data-i>專案存在這台裝置的瀏覽器裡（不會上傳）。清除瀏覽器資料會連專案一起刪掉。</div>
+    <div class="plist" id="plist"></div>
+    <div class="note" id="pUsage"></div>
+    <div class="acts">
+      <button id="pNew"><span data-ic="plus"></span><span data-i>新專案</span></button>
+      <button id="pRename"><span data-ic="pencil"></span><span data-i>重新命名</span></button>
+      <button id="pClose" class="pri" data-i>關閉</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgCaps">
+    <h2 data-i>這台裝置能做什麼</h2>
+    <div class="caps" id="capsList"></div>
+    <div class="note" id="capsMode" style="margin-top:10px"></div>
+    <div class="acts"><button id="cClose" class="pri" data-i>關閉</button></div>
+  </dialog>
+</div>
+
+<ol class="ims-how">
+  <li>按「匯入圖片」選一串圖片（可以一次選很多張），或直接拖進來。完全一樣的圖片會標成「重複」。</li>
+  <li>用「檔名排序」照 1、2、10 的順序排好；或在下面的時間軸拖曳調整，Shift／Ctrl 可以多選一起移動，鎖定的幀排序時不會動。</li>
+  <li>順序亂掉的話，排序選單還有「相似度排序」（照畫面接近程度）和「姿勢排序」（照人物動作），可以先在「這一幀」設好起點和終點。</li>
+  <li>右邊「動畫設定」調每秒幾張；「這一幀」可以單獨調顯示時間、位置、縮放、旋轉，或用基礎對齊、特徵點對齊修正晃動。開洋蔥皮可以看到前後幀。</li>
+  <li>按「智慧補幀」在每兩張中間補 1、3 或 7 張新畫面。有顯示卡（WebGPU）的電腦用 AI 補幀，幾秒就好；沒有的話建議用光流。動作差太多的段落會標紅框，那裡最好補一張原始圖片。</li>
+  <li>按「輸出」選 MP4、WebM、GIF 或 PNG 序列。專案會自動存在這台裝置，下次打開還在。</li>
+</ol>
+<footer>圖片、排序、補幀、動畫合成和輸出全部在你的瀏覽器裡處理，不會上傳任何圖片，也不呼叫任何遠端 AI。AI 補幀用 RIFE v4.9（MIT，hzwer／Practical-RIFE）＋ onnxruntime-web（MIT），姿勢排序用 MediaPipe Pose Landmarker（Apache-2.0），光流補幀和特徵點對齊用 OpenCV.js（Apache-2.0），影片封裝用 Mediabunny（MPL-2.0），PNG 打包用 fflate（MIT），圖示是 Lucide（ISC）。<a href="licenses.html">第三方授權</a></footer>
+</main>
+
+<script src="lib/wj-base.js?v=1"></script>
+<script type="module" src="src/main.js?v=1"></script>
+</body>
+</html>
