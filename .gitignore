@@ -1,6 +1,6 @@
 vendor/**/*
 !vendor/**/
-!vendor/**/LICENSE*
+!vendor/**/*LICENSE*
 *.part
 node_modules/
 .DS_Store
