@@ -23,6 +23,7 @@ export function drawFrame(ctx, src, asset, f, W, H, fit, o = {}) {
 
 export function clearBg(ctx, W, H, st) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (st._keepBg) return;   // 多圖層：主序列畫在下層圖層上面，不能再清掉（layers.js）
   if (st.transparent) ctx.clearRect(0, 0, W, H);
   else { ctx.fillStyle = st.bg || '#000'; ctx.fillRect(0, 0, W, H); }
 }
@@ -30,6 +31,7 @@ export function clearBg(ctx, W, H, st) {
 // s＝timeline.sampleAt 的結果；get(frame) 回傳 { src, asset }（src 沒載好回 null）
 // 回傳 false＝有圖還沒載好（預覽會再畫一次）
 export function renderSample(ctx, W, H, s, frames, get, st, k = 1) {
+  { const f0 = s && frames[s.i]; if (f0 && f0._bg) st = { ...st, bg: f0._bg }; }   // 場景背景色（3b，core/scenes.js 烤進畫格副本）
   clearBg(ctx, W, H, st);
   if (!s) return true;
   const fa = frames[s.i], A = get(fa);

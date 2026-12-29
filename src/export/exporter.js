@@ -2,13 +2,15 @@
 // 輸入是「幀陣列＋設定」，跟圖片從哪來無關（之後影片拆幀模式也直接用這裡輸出）。
 import { buildSchedule, sampleAt, sampleKey, expandPlay } from '../core/timeline.js';
 import { renderSample } from '../core/render.js';
+import { drawSubs, subKey } from '../core/subs.js';
+import { activeLayers, renderComposite, layerAssetsAt, mainSampler, layerKey } from '../core/layers.js';
 import { canvasBlob } from '../core/importer.js';
 
 const LIB = new URL('../../lib/', import.meta.url).href;
 let MB = null;
 export async function mediabunny() { if (!MB) MB = await import(LIB + 'mediabunny.min.mjs?v=1'); return MB; }
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
-async function fflate() { if (!window.fflate) await loadScript(LIB + 'fflate.js?v=1'); return window.fflate; }
+export async function fflate() { if (!window.fflate) await loadScript(LIB + 'fflate.js?v=1'); return window.fflate; }
 
 // 這台裝置能輸出什麼：{ mp4:codec|null, webm:codec|null, webmRec:bool }
 export async function probeFormats(W, H) {
@@ -27,7 +29,7 @@ export async function probeFormats(W, H) {
 
 const cancelErr = () => Object.assign(new Error('cancelled'), { name: 'AbortError' });
 
-// job：{ fmt:'mp4'|'webm'|'webmrec'|'gif'|'png', W, H, fps, frames, assets, st, loops, quality(0～1), signal, onProgress(0～1, 文字), ensure(frame)→Promise<{src,asset}> }
+// job：{ fmt:'mp4'|'webm'|'webmrec'|'gif'|'png', W, H, fps, frames, assets, st, loops, quality(0～1), signal, onProgress(0～1, 文字), ensure(frame)→Promise<{src,asset}>, layers?, mainFrames?, t0?, ensureAsset(id)→Promise<{src,asset}>（多圖層用） }
 export async function exportAnim(job) {
   const { W, H, signal } = job;
   const frames = expandPlay(job.frames, job.st.playMode);
@@ -37,12 +39,22 @@ export async function exportAnim(job) {
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d', { alpha: true, willReadFrequently: job.fmt === 'gif' });
   ctx.imageSmoothingQuality = 'high';
+  const act = activeLayers(job.st, job.layers), main = act.length ? mainSampler(job.mainFrames || frames, job.st) : null;
   async function draw(t) {   // job.ensure 背後是只留幾張的原圖快取（用完的會被釋放）
-    const s = sampleAt(sched, frames, Math.min(t, sched.total - 0.001));
+    // 取每個輸出格的「中間」時間點（12-29）：取開頭的話，12→24 這類剛好倍數的曝光會因為浮點誤差（長片累積）偶爾取到前一張；Agent 端也是取中間
+    const s = sampleAt(sched, frames, Math.min(t + 500 / fps, sched.total - 0.001));
     const got = new Map();
     for (const k of [s.i, s.j]) if (k >= 0) got.set(frames[k], await job.ensure(frames[k]));
-    renderSample(ctx, W, H, s, frames, (f) => got.get(f), job.st, job.k || 1);
-    return s;
+    // 字幕（3c）：時間跟多圖層一樣用整段動畫的毫秒；job.burnSubs:false 不燒
+    const subs = job.burnSubs !== false && job.subs && job.subs.length ? job.subs : null, tS = (job.t0 || 0) + Math.min(t + 500 / fps, sched.total - 0.001);
+    if (!act.length) { renderSample(ctx, W, H, s, frames, (f) => got.get(f), job.st, job.k || 1); if (!subs) return s; drawSubs(ctx, W, H, subs, tS); return { ...s, lk: 'S' + subKey(subs, tS) }; }
+    // 多圖層（3a）：時間用整段動畫的毫秒（job.t0＝這次輸出的第一格在主序列裡的開始時間），跟 Agent 一樣
+    const tg = (job.t0 || 0) + Math.min(t + 500 / fps, sched.total - 0.001), lg = new Map();
+    for (const id of layerAssetsAt(job.st, job.layers, tg)) if (!lg.has(id)) lg.set(id, await job.ensureAsset(id));
+    for (const l of act) if (l.source === 'main') { const ms = main.at(tg - (l.delay_ms || 0)); if (ms && !got.has(ms.frame)) got.set(ms.frame, await job.ensure(ms.frame)); }
+    renderComposite(ctx, W, H, s, frames, (f) => got.get(f), job.st, job.k || 1, { layers: job.layers, t: tg, getL: (id) => lg.get(id), mainSample: main.at });
+    if (subs) drawSubs(ctx, W, H, subs, tg);
+    return { ...s, lk: (subs ? 'S' + subKey(subs, tg) + '|' : '') + layerKey(job.st, job.layers, tg, (tt) => { const m = main.at(tt); return m ? m.i : -1; }) };   // GIF 合併相同畫面時要連圖層一起比
   }
   const step = (i) => { if (signal && signal.aborted) throw cancelErr(); job.onProgress && job.onProgress(i / N); };
 
@@ -108,7 +120,7 @@ export async function exportAnim(job) {
     try {
       for (let i = 0; i < N; i++) {
         step(i);
-        const t = (i * 1000) / fps, s = await draw(t), key = sampleKey(s);
+        const t = (i * 1000) / fps, s = await draw(t), key = sampleKey(s) + '|' + (s.lk || '');
         if (pend && pend.key === key) continue;
         await flush(t);
         pend = { key, t, rgba: ctx.getImageData(0, 0, W, H).data.buffer };

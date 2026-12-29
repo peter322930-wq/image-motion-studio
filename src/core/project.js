@@ -5,14 +5,14 @@ import { db } from './db.js';
 import { uid } from './importer.js';
 
 export const DEF = { fps: 12, w: 0, h: 0, fit: 'contain', bg: '#111216', transparent: false, playMode: 'loop', speed: 1, onion: false, onionA: 0.35, outRes: 'orig', outFps: 24, outFmt: 'mp4', quality: 0.7, gifLoops: 0, sortStart: '', sortEnd: '' };
-export const newProject = (name) => ({ id: uid(), name, v: 1, created: Date.now(), updated: Date.now(), st: { ...DEF }, frames: [], assets: {} });
+export const newProject = (name) => ({ id: uid(), name, v: 1, created: Date.now(), updated: Date.now(), st: { ...DEF }, frames: [], assets: {}, layers: [], scenes: [], subs: [] });
 export const newFrame = (asset) => ({ id: uid(), asset, kind: 'src', ms: null, tx: 0, ty: 0, sc: 1, rot: 0, locked: false, trans: { type: 'cut', ms: 0 } });
 
 export class Store {
   constructor() { this.p = null; this.undoS = []; this.redoS = []; this.fn = new Set(); this.saveT = 0; this.mem = new Map(); this.saved = true; }
   on(f) { this.fn.add(f); }
   emit(what) { for (const f of this.fn) f(what); }
-  snap() { return JSON.stringify({ frames: this.p.frames, st: this.p.st, assets: this.p.assets, name: this.p.name }); }
+  snap() { return JSON.stringify({ frames: this.p.frames, st: this.p.st, assets: this.p.assets, name: this.p.name, layers: this.p.layers || [], scenes: this.p.scenes || [], subs: this.p.subs || [] }); }   // layers：多圖層（3a），撤銷／存檔要算進去
   // 所有會改專案的動作都走這裡（才能撤銷）
   commit(fn, what = 'change') {
     const before = this.snap();
@@ -42,14 +42,14 @@ export class Store {
   async open(p) {
     if (this.p) await this.save();
     this.p = p; this.undoS = []; this.redoS = []; this.mem.clear();
-    p.st = { ...DEF, ...p.st };
+    p.st = { ...DEF, ...p.st }; p.layers ||= []; p.scenes ||= []; p.subs ||= [];
     this.emit('open');
     this.gc();
   }
   async gc() {   // 刪掉已經沒有素材資訊的圖片（撤銷紀錄重新整理後就沒了，所以只在開專案時清）
     try {
       const pre = this.p.id + '/', ks = await db.keys(pre);
-      for (const k of ks) { const a = k.slice(pre.length).split('/')[0]; if (!this.p.assets[a]) await db.delKey(k); }
+      for (const k of ks) { const a = k.slice(pre.length).split('/')[0]; if (!a.startsWith('__') && !this.p.assets[a]) await db.delKey(k); }   // __dir＝連結的資料夾，不是素材
     } catch (e) {}
   }
   key(id, kind) { return `${this.p.id}/${id}/${kind}`; }

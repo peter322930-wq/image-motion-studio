@@ -40,6 +40,17 @@ function hasAlpha(bmp) {   // 看小樣本有沒有透明像素（決定預覽�
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+// 讀進「已經有素材資訊」的圖（打開 Agent 做的專案資料夾／專案檔時）：id、檔名、雜湊照舊，只重做縮圖和預覽圖
+export async function importKnown(file, meta) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  try {
+    const alpha = meta.alpha != null ? meta.alpha : hasAlpha(bmp);
+    const thumb = await scaled(bmp, THUMB, alpha);
+    const prev = Math.max(bmp.width, bmp.height) > PREV ? await scaled(bmp, PREV, alpha) : null;
+    return { meta: { ...meta, w: bmp.width, h: bmp.height, alpha, size: file.size }, orig: file, thumb, prev };
+  } finally { bmp.close(); }
+}
+
 // 回傳 { ok:[{meta, orig, thumb, prev}], bad:[{name, why}] }；onProgress(完成數, 總數, 檔名)
 export async function importFiles(files, { onProgress, signal } = {}) {
   const ok = [], bad = [];

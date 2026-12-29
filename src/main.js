@@ -4,10 +4,11 @@
 import { t, applyDom, loadLang } from './i18n.js';
 import { icon } from './ui/icons.js';
 import { db } from './core/db.js';
-import { importFiles, isImage } from './core/importer.js';
+import { importFiles, isImage, uid } from './core/importer.js';
 import { Store, newProject, newFrame, demoFiles } from './core/project.js';
-import { byName, byTime, reverseRange } from './core/sorter.js';
-import { buildSchedule, sampleAt, expandPlay, frameMs, indexAt, durations, genStale, srcPairs } from './core/timeline.js';
+import { byName, byTime, reverseRange, natural } from './core/sorter.js';
+import { buildSchedule, sampleAt, expandPlay, frameMs, indexAt, durations, genStale, srcPairs, rawFrames } from './core/timeline.js';
+import { initCollab } from './collab.js';
 import { featuresFromBitmap, distMatrix } from './core/features.js';
 import { solvePath, weakLinks } from './core/path.js';
 import { loadPose, poseLoaded, poseOf, poseMatrix, POSE_MB } from './core/pose.js';
@@ -15,7 +16,10 @@ import { flowEngine, CV_MB } from './engines/flow.js';
 import { rifeEngine, RIFE_FILES, AI_MB } from './engines/rife.js';
 import { genSize, frameImage, assetFromImage, timesFor, genFrames } from './core/gen.js';
 import { renderSample, drawFrame, outputSize } from './core/render.js';
+import { activeLayers, renderComposite, mainSampler, LAYER_DEF, MAX_LAYERS, BLENDS } from './core/layers.js';
 import { SourceCache } from './core/sources.js';
+import { applyScenes, sceneMap, sceneRanges, validFps, validBg } from './core/scenes.js';
+import { drawSubs, sortSubs, toSRT, toVTT, parseSubs, SUB_DEF, SUB_MAX } from './core/subs.js';
 import { contentBox, alignFrame, refMetrics } from './core/align.js';
 import { detect } from './core/capability.js';
 import { exportAnim, probeFormats } from './export/exporter.js';
@@ -55,6 +59,10 @@ async function thumbUrl(id) {
   thumbUrls.set(id, u);
   return u;
 }
+// 縮圖延後載入（接力 2c）：捲到附近（前後 600px）才去 IndexedDB 拿；已經拿過的直接用
+const mkThumbIO = () => new IntersectionObserver((es, io) => { for (const e of es) if (e.isIntersecting) { const img = e.target; io.unobserve(img); thumbUrl(img.dataset.a).then((u) => { img.src = u; }); } }, { rootMargin: '600px' });
+const thumbIO = { tl: mkThumbIO(), lib: mkThumbIO() };
+function lazyThumbs(root, which) { const io = thumbIO[which]; io.disconnect(); for (const img of root.querySelectorAll('img[data-a]')) { const u = thumbUrls.get(img.dataset.a); if (u) img.src = u; else io.observe(img); } }
 function resetCaches() { prevCache.clear(); origCache.clear(); featCache.clear(); weakPairs = new Set(); for (const u of thumbUrls.values()) if (u) URL.revokeObjectURL(u); thumbUrls.clear(); }
 // 相似度特徵（從縮圖算，存在記憶體）
 const featCache = new Map();
@@ -73,7 +81,8 @@ const fmtB = (n) => (n >= 1 << 20 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(
 const frames = () => P().frames;
 const assetOf = (f) => P().assets[f.asset];
 const selIdx = () => frames().map((f, i) => (sel.has(f.id) ? i : -1)).filter((i) => i >= 0);
-function seq() { return expandPlay(hideGen ? frames().filter((f) => f.kind !== 'gen') : frames(), P().st.playMode); }
+const scn = (list) => applyScenes(list, frames(), P().scenes);   // 場景的 fps／背景（3b）
+function seq() { return expandPlay(scn(rawFrames(hideGen ? frames().filter((f) => f.kind !== 'gen') : frames(), P().st)), P().st.playMode); }   // 原始逐幀模式：不播補幀、過渡當硬切
 function sched() { return buildSchedule(seq(), P().st); }
 function origIndex(e) { const sq = seq(), f = sq[e]; return f ? frames().findIndex((x) => x.id === f.id) : -1; }   // 播放序列的位置 → 時間軸上的第幾張
 function curIndex() { const s = sched(); return s.items.length ? origIndex(indexAt(s, playT)) : -1; }
@@ -115,11 +124,15 @@ function draw() {
   const s = sched(), smp = sampleAt(s, fr, playT);
   const get = (f) => ({ src: prevCache.get(f.asset), asset: assetOf(f) });
   ctx.imageSmoothingQuality = 'high';
-  renderSample(ctx, cw, ch, smp, fr, get, p.st, k);
+  if (activeLayers(p.st, p.layers).length) {   // 多圖層（3a）：預覽用播放時間、主序列＝正在播的序列
+    const ms = mainSampler(fr, p.st);
+    renderComposite(ctx, cw, ch, smp, fr, get, p.st, k, { layers: p.layers, t: playT, getL: (id) => ({ src: prevCache.get(id), asset: p.assets[id] }), mainSample: ms.at });
+  } else renderSample(ctx, cw, ch, smp, fr, get, p.st, k);
   if (p.st.onion && !playing && smp) {   // 洋蔥皮：前一幀、後一幀半透明疊上來
     const i = origIndex(smp.i), F = frames();
     for (const j of [i - 1, i + 1]) if (F[j]) { const g = get(F[j]); drawFrame(ctx, g.src, g.asset, F[j], cw, ch, p.st.fit, { alpha: p.st.onionA, k }); }
   }
+  if (p.subs && p.subs.length) drawSubs(ctx, cw, ch, p.subs, playT);   // 字幕（3c）
   const f = smp && fr[smp.i];
   const b = $('#badge');
   b.hidden = !f; if (f) { b.textContent = f.kind === 'gen' ? t('補幀產生（{0}）', f.gen && f.gen.engine === 'ai' ? t('AI') : t('光流')) : (smp.j >= 0 ? t('過渡中（不是補幀）') : (hideGen ? t('比較：只看原圖') + '・' : '') + assetOf(f).name); b.className = 'badge' + (f.kind === 'gen' ? ' gen' : ''); }
@@ -179,7 +192,7 @@ new ResizeObserver(() => requestDraw()).observe($('#stage'));
 // ---------- 時間軸 ----------
 const strip = $('#tl');
 async function renderStrip() {
-  const F = frames(), html = [], dur = durations(F, P().st), st = P().st;
+  const F = frames(), html = [], dur = durations(scn(F), P().st), st = P().st, scStart = new Map((P().scenes || []).map((s) => [s.start, s]));
   const weakAt = new Set();   // 哪個原始幀後面的接點差異偏大
   for (const pr of srcPairs(F)) if (weakPairs.has(F[pr.a].id + '|' + F[pr.b].id)) weakAt.add(pr.a);
   F.forEach((f, i) => {
@@ -191,6 +204,7 @@ async function renderStrip() {
       `<img alt="" loading="lazy" data-a="${f.asset}">` +
       (f.ms != null && f.kind !== 'gen' ? `<span class="hold">${Math.round(f.ms)}ms</span>` : '') +
       (f.locked ? `<span class="lk">${icon('lock')}</span>` : '') +
+      (scStart.has(f.id) ? `<span class="scn" title="${WJ.esc(t('場景'))}">${WJ.esc(scStart.get(f.id).name || t('場景'))}</span>` : '') +
       (st.sortStart === f.id ? `<span class="pin">${WJ.esc(t('起點'))}</span>` : st.sortEnd === f.id ? `<span class="pin">${WJ.esc(t('終點'))}</span>` : '') +
       `<div class="meta"><span>${i + 1}</span><span>${(dur.get(f.id) / 1000).toFixed(2)}s</span></div></div>`);
     if (i < F.length - 1) {
@@ -201,8 +215,16 @@ async function renderStrip() {
   });
   html.push(`<div class="gap" data-g="${F.length}"></div>`);
   strip.innerHTML = html.join('');
-  for (const img of strip.querySelectorAll('img[data-a]')) thumbUrl(img.dataset.a).then((u) => { img.src = u; });
+  lazyThumbs(strip, 'tl');
   lastCur = -2; markCur();
+  selUi(F);
+}
+// 只有選取改變時（點一格、Ctrl+A、拖曳開始）：不重建整條時間軸，只換 class 和按鈕狀態（2000 格時重建要 0.1～0.2 秒）
+function refreshSel() {
+  for (const c of strip.querySelectorAll('.cell')) c.classList.toggle('sel', sel.has(c.dataset.id));
+  markCur(); selUi(frames());
+}
+function selUi(F) {
   $('#selInfo').textContent = F.length ? t('{0} 張，選了 {1}', F.length, sel.size) : '';
   const none = !sel.size;
   for (const id of ['bDel', 'bDup', 'bLock', 'bMoveL', 'bMoveR']) $('#' + id).disabled = none;
@@ -223,7 +245,7 @@ function clickCell(i, e) {
   if (e.shiftKey && anchor >= 0) { sel = new Set(); const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)]; for (let k = a; k <= b; k++) sel.add(F[k].id); }
   else if (e.ctrlKey || e.metaKey || multi) { if (sel.has(id)) sel.delete(id); else sel.add(id); anchor = i; }
   else { sel = new Set([id]); anchor = i; }
-  seekFrame(i); renderStrip(); syncSide();
+  seekFrame(i); refreshSel(); syncSide();
 }
 
 // 拖曳排序：滑鼠拖 6px 開始；觸控長按 0.35 秒才開始（不然是左右滑動時間軸）
@@ -232,7 +254,7 @@ function clickCell(i, e) {
   const cancelLp = () => { clearTimeout(lp); lp = 0; };
   strip.addEventListener('pointerdown', (e) => {
     const tr = e.target.closest('[data-tr]');
-    if (tr) { const i = +tr.dataset.tr; sel = new Set([frames()[i].id]); anchor = i; seekFrame(i); renderStrip(); showTab('frame'); syncSide(); $('#fTr').focus(); return; }
+    if (tr) { const i = +tr.dataset.tr; sel = new Set([frames()[i].id]); anchor = i; seekFrame(i); refreshSel(); showTab('frame'); syncSide(); $('#fTr').focus(); return; }
     const c = e.target.closest('.cell'); if (!c || e.button > 0) return;
     st = { x: e.clientX, y: e.clientY, i: +c.dataset.i, pid: e.pointerId, touch: e.pointerType !== 'mouse', ev: { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey } };
     if (st.touch) lp = setTimeout(() => { lp = 0; if (st) begin(e); }, 350);
@@ -250,7 +272,7 @@ function clickCell(i, e) {
   function begin(e) {
     const F = frames(), f = F[st.i];
     if (f.locked) { toast(t('這張鎖定了，先解除鎖定才能移動')); st = null; return; }
-    if (!sel.has(f.id)) { sel = new Set([f.id]); anchor = st.i; renderStrip(); }
+    if (!sel.has(f.id)) { sel = new Set([f.id]); anchor = st.i; refreshSel(); }
     drag = { ids: F.filter((x) => sel.has(x.id) && !x.locked).map((x) => x.id) };
     try { strip.setPointerCapture(st.pid); } catch (x) {}
     ghost = document.createElement('div'); ghost.className = 'dragimg';
@@ -339,6 +361,7 @@ $('#bMulti') && ($('#bMulti').onclick = () => { multi = !multi; $('#bMulti').cla
 async function renderLib() {
   const A = Object.values(P().assets).filter((a) => !a.gen), used = new Map();   // 補幀產生的圖不放素材庫
   frames().forEach((f) => used.set(f.asset, (used.get(f.asset) || 0) + 1));
+  for (const l of P().layers || []) for (const f of l.frames || []) used.set(f.asset, (used.get(f.asset) || 0) + 1);   // 圖層用到的也算
   const seen = new Map(); let dups = 0;
   const ci = curIndex(), curA = ci >= 0 ? frames()[ci].asset : null;
   const html = A.map((a) => {
@@ -350,21 +373,112 @@ async function renderLib() {
   $('#lib').innerHTML = html.join('');
   $('#libCount').textContent = A.length ? `(${A.length})` : '';
   $('#bDedup').hidden = !dups;
-  for (const img of $('#lib').querySelectorAll('img[data-a]')) thumbUrl(img.dataset.a).then((u) => { img.src = u; });
+  lazyThumbs($('#lib'), 'lib');
 }
 $('#lib').addEventListener('click', (e) => {
   const el = e.target.closest('.asset'); if (!el) return;
   const i = frames().findIndex((f) => f.asset === el.dataset.a);
-  if (i >= 0) { sel = new Set([frames()[i].id]); anchor = i; seekFrame(i); renderStrip(); renderLib(); }
+  if (i >= 0) { sel = new Set([frames()[i].id]); anchor = i; seekFrame(i); refreshSel(); renderLib(); }
   else if (confirm(t('這張圖不在時間軸上。要加到最後面嗎？'))) store.commit((p) => { p.frames.push(newFrame(el.dataset.a)); });
 });
 $('#bDedup').onclick = () => {
   const keep = new Map(), drop = new Set();
   for (const a of Object.values(P().assets)) { if (a.gen) continue; if (keep.has(a.hash)) drop.add(a.id); else keep.set(a.hash, a.id); }
   if (!drop.size) return;
-  store.commit((p) => { p.frames = p.frames.filter((f) => !drop.has(f.asset)); for (const id of drop) delete p.assets[id]; });
+  const to = new Map([...drop].map((id) => [id, keep.get(P().assets[id].hash)]));
+  store.commit((p) => { p.frames = p.frames.filter((f) => !drop.has(f.asset)); for (const l of p.layers || []) for (const f of l.frames || []) if (to.has(f.asset)) f.asset = to.get(f.asset); for (const id of drop) delete p.assets[id]; });   // 圖層改指到留下來的那張
   toast(t('移除了 {0} 張重複的圖片', drop.size));
 };
+
+// ---------- 字幕（3c）----------
+// 時間是整段動畫的秒數；輸出時燒進畫面（輸出視窗可以關），也可以另外下載 SRT／WebVTT
+function renderSubs() {
+  const el = $('#subList'); if (!el) return; const S = sortSubs(P().subs || []);
+  $('#bSubSrt').disabled = $('#bSubVtt').disabled = !S.length;
+  el.innerHTML = S.length ? S.map((s) => `<div class="sub" data-id="${s.id}"><div class="fr"><input type="number" data-f="start" step="0.05" min="0" value="${+(s.start_ms / 1000).toFixed(3)}" aria-label="${WJ.esc(t('開始（秒）'))}"><input type="number" data-f="end" step="0.05" min="0" value="${+(s.end_ms / 1000).toFixed(3)}" aria-label="${WJ.esc(t('結束（秒）'))}"><select data-f="pos" aria-label="${WJ.esc(t('位置'))}"><option value="bottom"${s.pos === 'bottom' ? ' selected' : ''}>${WJ.esc(t('下方'))}</option><option value="top"${s.pos === 'top' ? ' selected' : ''}>${WJ.esc(t('上方'))}</option><option value="middle"${s.pos === 'middle' ? ' selected' : ''}>${WJ.esc(t('中間'))}</option></select></div>` +
+    `<div class="fr"><input type="text" data-f="text" maxlength="500" value="${WJ.esc(s.text)}" aria-label="${WJ.esc(t('字幕文字'))}"><button class="small" data-a="go" title="${WJ.esc(t('跳到這條字幕'))}">▶</button><button class="small" data-a="del">${WJ.esc(t('刪除'))}</button></div></div>`).join('')
+    : `<div class="note">${WJ.esc(t('還沒有字幕。'))}</div>`;
+}
+$('#subList').addEventListener('change', (e) => {
+  const row = e.target.closest('[data-id]'), f = e.target.dataset.f; if (!row || !f) return;
+  store.commit((p) => { const s = p.subs.find((x) => x.id === row.dataset.id); if (!s) return;
+    if (f === 'text') s.text = e.target.value.slice(0, 500); else if (f === 'pos') s.pos = e.target.value;
+    else { const v = Math.max(0, +e.target.value * 1000 || 0); if (f === 'start') { s.start_ms = v; if (s.end_ms <= v) s.end_ms = v + 1000; } else s.end_ms = Math.max(s.start_ms + 1, v); } });
+});
+$('#subList').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-a]'), row = e.target.closest('[data-id]'); if (!b || !row) return;
+  const s = (P().subs || []).find((x) => x.id === row.dataset.id); if (!s) return;
+  if (b.dataset.a === 'go') { setPlaying(false); playT = Math.min(s.start_ms + 1, sched().total - 0.01); requestDraw(); }
+  else store.commit((p) => { p.subs = p.subs.filter((x) => x.id !== s.id); });
+});
+$('#bSubAdd').onclick = () => { if ((P().subs || []).length >= SUB_MAX) return; const st = Math.round(playT); store.commit((p) => { p.subs ||= []; p.subs.push({ ...SUB_DEF, id: uid(), start_ms: st, end_ms: st + 2000, text: t('新字幕') }); }); };
+$('#bSubImp').onclick = () => $('#subIn').click();
+$('#subIn').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (f.size > 5 * 1024 * 1024) { toast(t('字幕檔太大（上限 5 MB）')); return; }
+  const { subs, skipped } = parseSubs(await f.text());
+  if (!subs.length) { toast(t('讀不到任何字幕（支援 SRT、WebVTT）')); return; }
+  store.commit((p) => { p.subs ||= []; for (const s of subs.slice(0, SUB_MAX - p.subs.length)) p.subs.push({ ...SUB_DEF, ...s, id: uid() }); });
+  toast(t('匯入 {0} 條字幕', subs.length) + (skipped ? t('；{0} 段看不懂，略過', skipped) : ''));
+};
+const dlSubs = (vtt) => { const s = P().subs || []; if (!s.length) return; const name = (P().name || 'motion').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60) + (vtt ? '.vtt' : '.srt'); WJ.download(new Blob([vtt ? toVTT(s) : toSRT(s)], { type: vtt ? 'text/vtt' : 'application/x-subrip' }), name, vtt ? 'text/vtt' : 'application/x-subrip'); };
+$('#bSubSrt').onclick = () => dlSubs(false);
+$('#bSubVtt').onclick = () => dlSubs(true);
+
+// ---------- 場景（3b）----------
+// 場景＝從某一格開始到下一個場景前；這一幀分頁顯示目前這格屬於哪個場景，可以從這格開始新場景、改名稱／每秒張數／背景
+function syncScene(f) {
+  const p = P(), m = sceneMap(frames(), p.scenes), s = f && m.get(f.id), isStart = !!(s && s.start === f.id);
+  $('#scInfo').textContent = s ? t('場景：{0}', s.name) : t('這一格不屬於任何場景');
+  $('#bScNew').hidden = isStart || !f; $('#scEdit').hidden = !s;
+  if (s) { $('#scName').value = s.name || ''; $('#scFps').value = s.fps || ''; $('#scBgOn').checked = !!s.bg; $('#scBg').value = s.bg || '#000000'; $('#scBg').disabled = !s.bg; $('#bScDel').hidden = !isStart; }
+}
+const curScene = (p) => { const f = frames()[curIndex()]; return f && sceneMap(p.frames, p.scenes).get(f.id); };
+$('#bScNew').onclick = () => { const f = frames()[curIndex()]; if (!f) return; store.commit((p) => { p.scenes ||= []; p.scenes.push({ id: uid(), name: t('場景 {0}', p.scenes.length + 1), start: f.id, fps: null, bg: null, note: '' }); }); };
+$('#scName').onchange = (e) => store.commit((p) => { const s = curScene(p); if (s) s.name = e.target.value.slice(0, 60); });
+$('#scFps').onchange = (e) => { const v = e.target.value === '' ? null : +e.target.value; if (!validFps(v)) { toast(t('每秒張數要在 0.2～240')); syncSide(); return; } store.commit((p) => { const s = curScene(p); if (s) s.fps = v; }); };
+$('#scBgOn').onchange = (e) => store.commit((p) => { const s = curScene(p); if (s) s.bg = e.target.checked ? $('#scBg').value : null; });
+$('#scBg').onchange = (e) => { if (validBg(e.target.value)) store.commit((p) => { const s = curScene(p); if (s) s.bg = e.target.value; }); };
+$('#bScDel').onclick = () => store.commit((p) => { const s = curScene(p); if (s) p.scenes = p.scenes.filter((x) => x !== s); });
+
+// ---------- 多圖層（3a）----------
+const blendName = (b) => ({ normal: t('一般'), multiply: t('色彩增值'), screen: t('濾色'), overlay: t('覆蓋'), darken: t('變暗'), lighten: t('變亮'), add: t('相加'), difference: t('差異') })[b] || b;
+function renderLayers() {
+  const p = P(), L = p.layers || [], el = $('#lyList'); if (!el) return;
+  $('#bLyAdd').disabled = $('#bLyGhost').disabled = L.length >= MAX_LAYERS;
+  if (!L.length) { el.innerHTML = `<div class="note">${WJ.esc(t('還沒有圖層。可以加一串圖片疊在動畫上（例如特效、前景、浮水印），或加殘影圖層。'))}</div>`; return; }
+  el.innerHTML = L.map((l, k) => {
+    const info = l.source === 'main' ? t('殘影：引用主序列') : t('{0} 張', (l.frames || []).length);
+    return `<div class="box ly" data-k="${k}">` +
+      `<div class="fr"><label class="small"><input type="checkbox" data-f="visible"${l.visible !== false ? ' checked' : ''} aria-label="${WJ.esc(t('顯示'))}"></label><input type="text" data-f="name" value="${WJ.esc(l.name || '')}" maxlength="60" aria-label="${WJ.esc(t('圖層名稱'))}"><span class="small mute">${WJ.esc(info)}</span></div>` +
+      `<div class="fr"><label>${WJ.esc(t('透明度'))}</label><input type="range" data-f="opacity" min="0" max="1" step="0.05" value="${l.opacity == null ? 1 : l.opacity}"><span class="small">${Math.round((l.opacity == null ? 1 : l.opacity) * 100)}%</span></div>` +
+      `<div class="fr"><label>${WJ.esc(t('混合'))}</label><select data-f="blend">${Object.keys(BLENDS).map((b) => `<option value="${b}"${(l.blend || 'normal') === b ? ' selected' : ''}>${WJ.esc(blendName(b))}</option>`).join('')}</select><span></span></div>` +
+      (l.source === 'main' ? `<div class="fr"><label>${WJ.esc(t('延遲'))}</label><input type="number" data-f="delay_ms" min="0" max="60000" step="10" value="${l.delay_ms || 0}"><span class="small mute">${WJ.esc(t('毫秒'))}</span></div>` : '') +
+      `<div class="row2"><label class="small"><input type="checkbox" data-f="below"${l.below ? ' checked' : ''}> ${WJ.esc(t('墊在下面'))}</label>` +
+      `<button class="small" data-a="up" title="${WJ.esc(t('往上一層'))}"${k === L.length - 1 ? ' disabled' : ''}>↑</button><button class="small" data-a="down" title="${WJ.esc(t('往下一層'))}"${k === 0 ? ' disabled' : ''}>↓</button><button class="small" data-a="del">${WJ.esc(t('刪除'))}</button></div></div>`;
+  }).reverse().join('');   // 清單上面＝最上層
+}
+const lyK = (e) => { const b = e.target.closest('[data-k]'); return b ? +b.dataset.k : -1; };
+$('#lyList').addEventListener('input', (e) => {
+  const k = lyK(e), f = e.target.dataset.f; if (k < 0 || f !== 'opacity') return;
+  if (!store._b) store.begin(); store.live((p) => { p.layers[k].opacity = +e.target.value; }); e.target.nextElementSibling.textContent = Math.round(e.target.value * 100) + '%'; requestDraw();
+});
+$('#lyList').addEventListener('change', (e) => {
+  const k = lyK(e), f = e.target.dataset.f; if (k < 0 || !f) return;
+  if (f === 'opacity') { store.end(); return; }
+  const v = e.target.type === 'checkbox' ? e.target.checked : f === 'delay_ms' ? Math.max(0, +e.target.value || 0) : f === 'name' ? e.target.value.slice(0, 60) : e.target.value;
+  store.commit((p) => { p.layers[k][f] = v; });
+});
+$('#lyList').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-a]'), k = lyK(e); if (!b || k < 0) return;
+  const a = b.dataset.a;
+  if (a === 'del') { if (confirm(t('要刪掉圖層「{0}」嗎？（圖片還留在素材庫）', P().layers[k].name || ''))) store.commit((p) => { p.layers.splice(k, 1); }); return; }
+  const j = a === 'up' ? k + 1 : k - 1;
+  store.commit((p) => { if (j < 0 || j >= p.layers.length) return; const [l] = p.layers.splice(k, 1); p.layers.splice(j, 0, l); });
+});
+$('#bLyAdd').onclick = () => $('#lyIn').click();
+$('#lyIn').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) runImport(fs, { layer: t('圖層 {0}', (P().layers || []).length + 1) }); };
+$('#bLyGhost').onclick = () => store.commit((p) => { p.layers ||= []; p.layers.push({ ...LAYER_DEF, id: uid(), name: t('殘影 {0}', p.layers.length + 1), source: 'main', delay_ms: Math.round(1000 / (p.st.fps || 12)), opacity: 0.4 }); });
 
 // 進度遮罩（匯入用）
 function busy(title, onCancel) {
@@ -391,12 +505,13 @@ async function runImport(files, o = {}) {
   store.commit((p) => {
     for (const it of r.ok) p.assets[it.meta.id] = it.meta;
     if (o.replaceAt != null && r.ok[0]) { p.frames[o.replaceAt].asset = r.ok[0].meta.id; return; }
+    if (o.layer) { const ok = [...r.ok].sort((a, b) => natural(a.meta.name, b.meta.name)); p.layers ||= []; p.layers.push({ ...LAYER_DEF, id: uid(), name: o.layer, frames: ok.map((it) => ({ asset: it.meta.id, ms: null })) }); return; }   // 加圖層：圖不放進時間軸
     const add = r.ok.map((it) => newFrame(it.meta.id));
     p.frames.push(...add);
     if (!p.st.w && p.frames.length === add.length && add.length) { /* 尺寸跟第一張 */ }
   });
   const msg = [];
-  if (r.ok.length && o.replaceAt == null) msg.push(t('匯入 {0} 張', r.ok.length));
+  if (r.ok.length && o.replaceAt == null) msg.push(o.layer ? t('新增圖層「{0}」（{1} 張）', o.layer, r.ok.length) : t('匯入 {0} 張', r.ok.length));
   if (dup) msg.push(t('其中 {0} 張跟已有的圖片完全一樣（素材庫標了「重複」）', dup));
   if (r.bad.length) msg.push(t('{0} 張讀不到：{1}', r.bad.length, r.bad.slice(0, 3).map((b) => b.name).join('、')));
   if (msg.length) toast(msg.join('；'), 5000);
@@ -488,9 +603,10 @@ $('#bSort').onclick = () => {
 };
 
 // ---------- 右邊設定 ----------
-function showTab(w) { $('#tabFrame').classList.toggle('on', w === 'frame'); $('#tabAnim').classList.toggle('on', w === 'anim'); $('#pFrame').hidden = w !== 'frame'; $('#pAnim').hidden = w !== 'anim'; root.classList.remove('show-lib'); }
+function showTab(w) { $('#tabFrame').classList.toggle('on', w === 'frame'); $('#tabAnim').classList.toggle('on', w === 'anim'); $('#tabLayers').classList.toggle('on', w === 'layers'); $('#pFrame').hidden = w !== 'frame'; $('#pAnim').hidden = w !== 'anim'; $('#pLayers').hidden = w !== 'layers'; root.classList.remove('show-lib'); }
 $('#tabFrame').onclick = () => showTab('frame');
 $('#tabAnim').onclick = () => showTab('anim');
+$('#tabLayers').onclick = () => showTab('layers');
 $('#bLibM').onclick = () => root.classList.toggle('show-lib');
 const num = (v, d = 2) => +(+v).toFixed(d);
 function syncSide() {
@@ -501,7 +617,7 @@ function syncSide() {
   if (f) {
     const a = assetOf(f);
     $('#frameInfo').textContent = t('第 {0} 張：{1}（{2}×{3}）', i + 1, a.name, a.w, a.h) + (sel.size > 1 ? t('；選了 {0} 張', sel.size) : '');
-    $('#fMsAuto').checked = f.ms == null; $('#fMs').value = Math.round(frameMs(f, p.st)); $('#fMs').disabled = f.ms == null;
+    $('#fMsAuto').checked = f.ms == null; $('#fMs').value = Math.round(frameMs(scn([f])[0], p.st)); $('#fMs').disabled = f.ms == null;
     $('#fX').value = f.tx; $('#fXn').value = num(f.tx * 100, 1);
     $('#fY').value = f.ty; $('#fYn').value = num(f.ty * 100, 1);
     $('#fS').value = f.sc; $('#fSn').value = Math.round(f.sc * 100);
@@ -511,6 +627,7 @@ function syncSide() {
     $('#bSetStart').disabled = $('#bSetEnd').disabled = f.kind === 'gen';
     if (f.kind === 'gen' && f.gen && f.gen.keep) $('#fMs').disabled = $('#fMsAuto').disabled = true;   // 維持總長度的補幀幀時間跟著前一張原圖
     $('#pinInfo').textContent = pinText();
+    syncScene(f);
     if (f.kind === 'gen') $('#frameInfo').textContent = t('第 {0} 張：補幀產生的中間幀（t={1}）。要改就刪掉重新補；原始圖片沒有被改。', i + 1, f.gen ? f.gen.t.toFixed(2) : '?');
   } else $('#frameInfo').textContent = t('時間軸上還沒有圖片');
   const st = p.st;
@@ -787,7 +904,7 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); store.undo(); }
   else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); store.redo(); }
-  else if (mod && k === 'a') { e.preventDefault(); sel = new Set(frames().map((f) => f.id)); renderStrip(); }
+  else if (mod && k === 'a') { e.preventDefault(); sel = new Set(frames().map((f) => f.id)); refreshSel(); }
   else if (k === ' ' && !mod) { e.preventDefault(); setPlaying(!playing); }
   else if (k === 'arrowleft') { e.preventDefault(); seekFrame(curIndex() - 1); }
   else if (k === 'arrowright') { e.preventDefault(); seekFrame(curIndex() + 1); }
@@ -803,7 +920,8 @@ async function openExport() {
   const st = P().st;
   $('#eRes').value = st.outRes; $('#eFps').value = String(st.outFps); $('#eQ').value = String(st.quality); $('#eLoops').value = String(st.gifLoops);
   $('#eRange').value = sel.size > 1 ? 'sel' : 'all'; $('#eRange').disabled = sel.size < 2;
-  $('#eProg').hidden = true; $('#eGo').disabled = true;
+  $('#eSubsRow').hidden = !(P().subs || []).length;
+  $('#eProg').hidden = true; $('#eGo').disabled = true; $('#eFmt').disabled = true;   // 檢查瀏覽器支援哪些格式時先不給選，不然檢查完選單重建會把剛選的蓋掉
   dlgE.showModal();
   const { W, H } = expSize();
   probe = await probeFormats(W, H);
@@ -817,13 +935,13 @@ async function openExport() {
   $('#eFmt').innerHTML = opts.map(([v, n, ok]) => `<option value="${v}"${ok ? '' : ' disabled'}>${WJ.esc(n)}${ok ? '' : WJ.esc(t('（這個瀏覽器不支援）'))}</option>`).join('');
   const want = opts.find((o) => o[0] === st.outFmt && o[2]) || opts.find((o) => o[2]);
   $('#eFmt').value = want[0];
-  $('#eGo').disabled = false;
+  $('#eGo').disabled = false; $('#eFmt').disabled = false;
   updExp();
 }
 function updExp() {
   const fmt = $('#eFmt').value, { W, H } = expSize(), fps = +$('#eFps').value;
   const fr = $('#eRange').value === 'sel' ? frames().filter((f) => sel.has(f.id)) : frames();
-  const tot = buildSchedule(expandPlay(fr, P().st.playMode), P().st).total;
+  const tot = buildSchedule(expandPlay(rawFrames(fr, P().st), P().st.playMode), P().st).total;
   const ofps = fmt === 'gif' ? Math.min(fps, 50) : fps;
   $('#eLoopRow').hidden = fmt !== 'gif';
   $('#eSum').textContent = t('{0}×{1}，{2} 秒，約 {3} 格畫面', W, H, (tot / 1000).toFixed(2), Math.max(1, Math.round((tot * ofps) / 1000)));
@@ -853,11 +971,16 @@ $('#eGo').onclick = async () => {
   $('#eGo').disabled = true; $('#eCancel').textContent = t('取消'); $('#eProg').hidden = false;
   const bar = $('#eProg i'), txt = $('#eProgT'); bar.style.width = '0%';
   const t0 = performance.now(); setPlaying(false);
+  const mainFr = scn(rawFrames(frames(), P().st)), nL = activeLayers(P().st, P().layers).length;
+  origCache.max = 4 + nL * 2;   // 多圖層一格要同時用到好幾張原圖，快取太小會在畫之前就被釋放
   try {
     const r = await exportAnim({
-      fmt, W, H, fps, frames: fr, st: P().st, loops, quality: q, signal: exporting.signal, k: W / base.W,
+      fmt, W, H, fps, frames: scn(rawFrames(fr, P().st)), st: P().st, loops, quality: q, signal: exporting.signal, k: W / base.W,
       codec: fmt === 'mp4' ? probe.mp4 : probe.webm,
       ensure: async (f) => ({ src: await origCache.ensure(f.asset), asset: assetOf(f) }),
+      subs: P().subs, burnSubs: $('#eSubs').checked,
+      layers: P().layers, mainFrames: mainFr, t0: mainSampler(mainFr, P().st).start(rawFrames(fr, P().st)[0]),
+      ensureAsset: async (id) => ({ src: await origCache.ensure(id), asset: P().assets[id] }),
       onProgress: (x) => { bar.style.width = Math.round(x * 100) + '%'; txt.textContent = t('輸出中 {0}%', Math.round(x * 100)); },
     });
     bar.style.width = '100%';
@@ -869,7 +992,7 @@ $('#eGo').onclick = async () => {
     if (e && e.name === 'AbortError') txt.textContent = t('已取消');
     else { console.error(e); txt.textContent = t('輸出失敗：{0}', (e && e.message) || e); }
   } finally {
-    exporting = null; $('#eGo').disabled = false; $('#eCancel').textContent = t('關閉');
+    exporting = null; origCache.max = 4; $('#eGo').disabled = false; $('#eCancel').textContent = t('關閉');
   }
 };
 
@@ -920,7 +1043,11 @@ $('#cClose').onclick = () => $('#dlgCaps').close();
 function applyTheme() { const light = pref.get('theme', 'dark') === 'light'; root.classList.toggle('light', light); $('#bTheme').innerHTML = icon(light ? 'moon' : 'sun'); }
 $('#bTheme').onclick = () => { pref.set('theme', pref.get('theme', 'dark') === 'light' ? 'dark' : 'light'); applyTheme(); };
 // 智慧補幀預設關（12-29 主人定：預設只排順序、照原圖播放，使用者自己勾選才補幀）；勾選狀態記在這台裝置
-function applyInterpOpt() { const on = pref.get('interp', '0') === '1'; $('#cInterp').checked = on; $('#bInterp').hidden = !on; }
+// 原始逐幀模式開著時智慧補幀整個關掉（不能勾）
+function applyInterpOpt() {
+  const raw = !!(P() && P().st.rawMode), on = pref.get('interp', '0') === '1' && !raw;
+  $('#cInterp').checked = on; $('#cInterp').disabled = raw; $('#bInterp').hidden = !on;
+}
 $('#cInterp').onchange = () => {
   const on = $('#cInterp').checked; pref.set('interp', on ? '1' : '0'); applyInterpOpt();
   if (on) toast(t('已開啟智慧補幀：按上方「智慧補幀」在兩張圖中間補新畫面'));
@@ -939,7 +1066,7 @@ store.on((what) => {
   $('#pName').textContent = P().name;
   if (what === 'open') $('#saveState').textContent = db.persistent ? t('已存在本機') : t('沒存到（重新整理會不見）');
   $('#bUndo').disabled = !store.canUndo(); $('#bRedo').disabled = !store.canRedo();
-  renderStrip(); renderLib(); syncSide(); requestDraw();
+  renderStrip(); renderLib(); syncSide(); renderLayers(); renderSubs(); requestDraw();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) store.save(); });
 addEventListener('pagehide', () => store.save());
@@ -951,6 +1078,7 @@ addEventListener('pagehide', () => store.save());
   root.querySelectorAll('[data-ic]').forEach((el) => { el.outerHTML = icon(el.dataset.ic); });
   applyTheme();
   await db.ready();
+  initCollab({ $, store, toast, busy, WJ, openProject, runImport, applyInterpOpt, outSize, ensureOrig: (id) => origCache.ensure(id), withCache: async (n, fn) => { origCache.max = Math.max(4, n); try { return await fn(); } finally { origCache.max = 4; } }, onExternal: () => { resetCaches(); requestDraw(); } });
   let p = null;
   const last = pref.get('last', '');
   if (last) p = await db.getProject(last);

@@ -34,6 +34,7 @@
   <div class="ims-top">
     <button id="bProj" class="pname" data-i-title="專案"><span data-ic="folder-open"></span><span id="pName"></span></button>
     <span id="saveState" class="save"></span>
+    <button id="linkState" class="link" hidden></button>
     <span class="sep"></span>
     <button id="bImport" class="pri"><span data-ic="image-plus"></span><span data-i>匯入圖片</span></button>
     <input id="fileIn" type="file" accept="image/*,.png,.jpg,.jpeg,.webp,.bmp,.avif,.gif" multiple hidden>
@@ -78,6 +79,7 @@
         <div class="row2"><button id="bImport2" class="pri"><span data-ic="image-plus"></span><span data-i>匯入圖片</span></button> <button id="bDemo2"><span data-ic="sparkles"></span><span data-i>載入範例</span></button></div>
       </div>
       <div class="badge" id="badge" hidden></div>
+      <button id="bRaw" class="rawchip" hidden><span data-ic="lock"></span><span data-i>原始逐幀模式</span></button>
     </div>
     <div class="transport">
       <button id="bFirst" class="ico" data-i-title="回到開頭"><span data-ic="skip-back"></span></button>
@@ -100,6 +102,7 @@
     <div class="tabs">
       <button id="tabFrame" class="on" data-i>這一幀</button>
       <button id="tabAnim" data-i>動畫設定</button>
+      <button id="tabLayers" data-i>圖層</button>
     </div>
     <section id="pFrame">
       <div class="note" id="frameInfo"></div>
@@ -129,6 +132,18 @@
         <div class="row2"><button id="bAlFeat" class="small"><span data-ic="scan-search"></span><span data-i>特徵點對齊到目前這幀</span></button></div>
         <div class="note" data-i>特徵點對齊：找兩張圖共同的特徵點（大多是背景），修正鏡頭的位移、縮放、旋轉，角色本身的動作會保留。第一次用要下載約 10 MB 的 OpenCV。</div>
         <div class="note" data-i>依每張圖的內容範圍（透明圖看不透明的部分，其他看跟四個角背景色不同的部分）移動和縮放。背景很雜的照片可能抓不準，抓不準的幀會略過。</div>
+      </div>
+      <div class="box">
+        <h3 data-i>場景</h3>
+        <div class="note" id="scInfo"></div>
+        <button id="bScNew" class="small"><span data-ic="flag"></span><span data-i>從這一幀開始新場景</span></button>
+        <div id="scEdit" hidden>
+          <div class="fr"><label data-i>名稱</label><input type="text" id="scName" maxlength="60"><span></span></div>
+          <div class="fr"><label data-i>每秒張數</label><input type="number" id="scFps" min="0.2" max="240" step="0.5" data-i-ph="跟專案"><span class="small mute">fps</span></div>
+          <div class="fr"><label data-i>背景色</label><input type="color" id="scBg"><label class="small"><input type="checkbox" id="scBgOn"> <span data-i>這個場景自己的背景</span></label></div>
+          <button id="bScDel" class="small"><span data-i>拿掉這個場景分段</span></button>
+        </div>
+        <div class="note" data-i>場景從這一幀開始，到下一個場景前為止。場景的每秒張數只影響「跟著每秒張數」的幀；分段和設定都不會改圖片本身。</div>
       </div>
       <div class="box">
         <h3 data-i>自動排序的起點／終點</h3>
@@ -168,6 +183,31 @@
         <div class="fr"><label data-i>播放方式</label><select id="aMode"><option value="loop" data-i>循環</option><option value="once" data-i>播一次</option><option value="pingpong" data-i>往返</option></select><span></span></div>
         <div class="fr"><label data-i>洋蔥皮</label><input type="range" id="aOnion" min="0.1" max="0.8" step="0.05"><span></span></div>
       </div>
+      <div class="box">
+        <h3 data-i>字幕</h3>
+        <div class="row2">
+          <button id="bSubAdd" class="small"><span data-ic="plus"></span><span data-i>在目前時間加字幕</span></button>
+          <button id="bSubImp" class="small"><span data-ic="upload"></span><span data-i>匯入 SRT／VTT</span></button>
+        </div>
+        <input id="subIn" type="file" accept=".srt,.vtt,text/vtt" hidden>
+        <div id="subList"></div>
+        <div class="row2">
+          <button id="bSubSrt" class="small"><span data-ic="download"></span><span data-i>下載 SRT</span></button>
+          <button id="bSubVtt" class="small"><span data-ic="download"></span><span data-i>下載 VTT</span></button>
+        </div>
+        <div class="note" data-i>每條字幕：開始秒、結束秒、位置、文字。字幕是疊在畫面上的文字，輸出時會燒進畫面（輸出視窗可以關掉），不會改圖片本身。</div>
+      </div>
+    </section>
+    <section id="pLayers" hidden>
+      <div class="box">
+        <div class="row2">
+          <button id="bLyAdd" class="small"><span data-ic="image-plus"></span><span data-i>加圖層（選圖片）</span></button>
+          <button id="bLyGhost" class="small"><span data-ic="copy"></span><span data-i>加殘影圖層</span></button>
+        </div>
+        <input id="lyIn" type="file" accept="image/*,.png,.jpg,.jpeg,.webp,.bmp,.avif,.gif" multiple hidden>
+        <div class="note" data-i>圖層疊在主序列上面，勾「墊在下面」就放到主序列底下；清單越下面的越上層。每個時間點每層都是一張原圖照設定擺上去，不補幀、不混合相鄰的圖。</div>
+      </div>
+      <div id="lyList"></div>
     </section>
   </aside>
 
@@ -198,7 +238,8 @@
     <div class="fr"><label data-i>輸出 FPS</label><select id="eFps"><option>6</option><option>12</option><option>15</option><option>24</option><option>30</option><option>60</option></select></div>
     <div class="fr"><label data-i>品質</label><select id="eQ"><option value="0.4" data-i>小檔案</option><option value="0.7" data-i>標準</option><option value="0.9" data-i>高畫質</option></select></div>
     <div class="fr" id="eLoopRow"><label data-i>重播次數</label><select id="eLoops"><option value="0" data-i>無限循環</option><option value="1" data-i>播一次</option><option value="3" data-i>3 次</option></select></div>
-    <div class="fr"><label data-i>範圍</label><select id="eRange"><option value="all" data-i>全部</option><option value="sel" data-i>只有選取的幀</option></select></div>
+    <div class="fr" id="eSubsRow" hidden><label data-i>字幕</label><label class="small"><input type="checkbox" id="eSubs" checked> <span data-i>燒進畫面</span></label></div>
+<div class="fr"><label data-i>範圍</label><select id="eRange"><option value="all" data-i>全部</option><option value="sel" data-i>只有選取的幀</option></select></div>
     <div class="note" id="eSum"></div>
     <div id="eProg" hidden><div class="meter"><i></i></div><div class="small mute" id="eProgT"></div></div>
     <div class="acts">
@@ -238,6 +279,15 @@
     <div class="note" data-i>專案存在這台裝置的瀏覽器裡（不會上傳）。清除瀏覽器資料會連專案一起刪掉。</div>
     <div class="plist" id="plist"></div>
     <div class="note" id="pUsage"></div>
+    <label class="tog praw"><input type="checkbox" id="pRaw"><span><b data-i>原始逐幀模式</b><br><span class="small mute" data-i>只用你匯入的圖片：不補幀、不插值、不混合，過渡效果當硬切（可以延長每張的停留時間）。給逐幀手繪動畫用。</span></span></label>
+    <div class="note" data-i>跟 AI Agent 一起做：Agent（例如 Claude Code、Codex）用本機的 motion 工具做的專案資料夾，可以在這裡開啟；之後兩邊的修改會自動同步。其他瀏覽器可以用專案檔（.zip）交換。</div>
+    <div class="acts">
+      <button id="pOpenDir"><span data-ic="folder-open"></span><span data-i>開啟專案資料夾</span></button>
+      <button id="pSaveDir"><span data-ic="save"></span><span data-i>存到資料夾</span></button>
+      <button id="pExportZip"><span data-ic="download"></span><span data-i>匯出專案檔</span></button>
+      <button id="pImportZip"><span data-ic="upload"></span><span data-i>匯入專案檔</span></button>
+      <input id="zipIn" type="file" accept=".zip,application/zip" hidden>
+    </div>
     <div class="acts">
       <button id="pNew"><span data-ic="plus"></span><span data-i>新專案</span></button>
       <button id="pRename"><span data-ic="pencil"></span><span data-i>重新命名</span></button>

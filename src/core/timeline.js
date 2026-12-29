@@ -6,6 +6,13 @@ export const TRANS = ['cut', 'fade', 'dip', 'slide', 'push', 'zoom', 'wipe'];
 
 export const frameMs = (f, st) => Math.max(1, f.ms != null ? f.ms : 1000 / st.fps);
 
+// 原始逐幀模式（st.rawMode）：補幀產生的幀不播、過渡一律硬切 → 每一格都是匯入的原圖，不產生任何中間／混合畫面。
+// 網站預覽、網站輸出、Agent 輸出都走這裡（12-29 Agent 操作升級）。
+export function rawFrames(frames, st) {
+  if (!st || !st.rawMode) return frames;
+  return frames.filter((f) => f.kind !== 'gen').map((f) => (f.trans && f.trans.type !== 'cut' ? { ...f, trans: { type: 'cut', ms: 0 } } : f));
+}
+
 // 播放方式：loop／once 照原順序；pingpong＝往返（尾端接反向，頭尾不重複）
 export function expandPlay(frames, mode) {
   if (mode !== 'pingpong' || frames.length < 3) return frames;
