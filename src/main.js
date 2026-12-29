@@ -16,7 +16,7 @@ import { flowEngine, CV_MB } from './engines/flow.js';
 import { rifeEngine, RIFE_FILES, AI_MB } from './engines/rife.js';
 import { genSize, frameImage, assetFromImage, timesFor, genFrames } from './core/gen.js';
 import { renderSample, drawFrame, outputSize } from './core/render.js';
-import { activeLayers, renderComposite, mainSampler, LAYER_DEF, MAX_LAYERS, BLENDS } from './core/layers.js';
+import { activeLayers, renderComposite, mainSampler, layerAssetsAt, LAYER_DEF, MAX_LAYERS, BLENDS } from './core/layers.js';
 import { SourceCache } from './core/sources.js';
 import { applyScenes, sceneMap, sceneRanges, validFps, validBg } from './core/scenes.js';
 import { drawSubs, sortSubs, toSRT, toVTT, parseSubs, SUB_DEF, SUB_MAX } from './core/subs.js';
@@ -48,7 +48,8 @@ let caps = null, busyAbort = null;
 
 // ---------- 圖片快取 ----------
 const bitmapOf = async (blob) => (blob ? createImageBitmap(blob, { imageOrientation: 'from-image' }) : null);
-const prevCache = new SourceCache(48, async (id) => bitmapOf(await store.blob(id, 'prev')));
+let loadMs = 30;   // 最近載一張預覽圖大約花多久（播放預載要抓多遠用）
+const prevCache = new SourceCache(48, async (id) => { const t0 = performance.now(), b = await bitmapOf(await store.blob(id, 'prev')); loadMs = loadMs * 0.7 + (performance.now() - t0) * 0.3; return b; });
 const origCache = new SourceCache(4, async (id) => bitmapOf(await store.blob(id, 'orig')));
 prevCache.onload = () => requestDraw();
 const thumbUrls = new Map();
@@ -63,7 +64,7 @@ async function thumbUrl(id) {
 const mkThumbIO = () => new IntersectionObserver((es, io) => { for (const e of es) if (e.isIntersecting) { const img = e.target; io.unobserve(img); thumbUrl(img.dataset.a).then((u) => { img.src = u; }); } }, { rootMargin: '600px' });
 const thumbIO = { tl: mkThumbIO(), lib: mkThumbIO() };
 function lazyThumbs(root, which) { const io = thumbIO[which]; io.disconnect(); for (const img of root.querySelectorAll('img[data-a]')) { const u = thumbUrls.get(img.dataset.a); if (u) img.src = u; else io.observe(img); } }
-function resetCaches() { prevCache.clear(); origCache.clear(); featCache.clear(); weakPairs = new Set(); for (const u of thumbUrls.values()) if (u) URL.revokeObjectURL(u); thumbUrls.clear(); }
+function resetCaches() { mustShow = true; preAt = -1; prevCache.clear(); origCache.clear(); featCache.clear(); weakPairs = new Set(); for (const u of thumbUrls.values()) if (u) URL.revokeObjectURL(u); thumbUrls.clear(); }
 // 相似度特徵（從縮圖算，存在記憶體）
 const featCache = new Map();
 let weakPairs = new Set();   // 「A 的 id|B 的 id」：排序或檢查後，差異明顯偏大的相鄰原始幀
@@ -95,6 +96,26 @@ function outSize() { const f = frames()[0]; return outputSize(P().st, f && asset
 
 // ---------- 預覽 ----------
 const cv = $('#cv'), ctx = cv.getContext('2d');
+// 先畫在背後的畫布，要用的圖都解碼好了才換到畫面上（12-29 修播放閃黑）。
+//   之前直接在畫面上「先塗背景、再畫圖」，圖還沒解碼好的那一兩格只剩背景色；
+//   超過快取張數（48）的專案每換一張都會閃一次，圖少的專案第一輪也會閃。
+const back = document.createElement('canvas'), bctx = back.getContext('2d');
+const HOLD_MS = 300;   // 圖還沒好時最多留著上一個畫面這麼久，超過就照實畫（圖真的壞掉時不會卡在舊畫面）
+let holdFrom = 0, holdKey = '', holdTimer = 0, mustShow = true, preAt = -1;
+// 播放時先把接下來約 0.6 秒（裝置解碼慢就抓遠一點；至少 4 張、最多 32 張，快取是 48 張）要用的圖解碼好，換幀時不用等
+function preload(fr, s, i, p) {
+  if (i === preAt) return; preAt = i;
+  const n = fr.length, loop = p.st.playMode !== 'once', span = Math.max(600, loadMs * 2.5) * Math.max(1, speed);
+  const hasL = activeLayers(p.st, p.layers).length > 0;
+  let ahead = 0;
+  for (let k = 1; k <= Math.min(32, n - 1); k++) {
+    let j = i + k; if (j >= n) { if (!loop) break; j -= n; }
+    if (k > 4 && ahead >= span) break;
+    prevCache.ensure(fr[j].asset).catch(() => {});
+    if (hasL) for (const id of layerAssetsAt(p.st, p.layers, s.items[j].start)) prevCache.ensure(id).catch(() => {});
+    ahead += s.items[j].dur;
+  }
+}
 let drawQueued = false;
 function requestDraw() { if (!drawQueued) { drawQueued = true; requestAnimationFrame(frameLoop); } }
 function frameLoop(now) {
@@ -120,19 +141,35 @@ function draw() {
   const dpr = Math.min(2, devicePixelRatio || 1);
   const k = Math.min(1, ((stage.clientWidth - 20) * dpr) / W, ((stage.clientHeight - 20) * dpr) / H);
   const cw = Math.max(2, Math.round(W * k)), ch = Math.max(2, Math.round(H * k));
-  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  let resized = false;
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; resized = true; }
+  if (back.width !== cw || back.height !== ch) { back.width = cw; back.height = ch; }
   const s = sched(), smp = sampleAt(s, fr, playT);
   const get = (f) => ({ src: prevCache.get(f.asset), asset: assetOf(f) });
-  ctx.imageSmoothingQuality = 'high';
+  bctx.imageSmoothingQuality = 'high';
+  let ok;
   if (activeLayers(p.st, p.layers).length) {   // 多圖層（3a）：預覽用播放時間、主序列＝正在播的序列
     const ms = mainSampler(fr, p.st);
-    renderComposite(ctx, cw, ch, smp, fr, get, p.st, k, { layers: p.layers, t: playT, getL: (id) => ({ src: prevCache.get(id), asset: p.assets[id] }), mainSample: ms.at });
-  } else renderSample(ctx, cw, ch, smp, fr, get, p.st, k);
+    ok = renderComposite(bctx, cw, ch, smp, fr, get, p.st, k, { layers: p.layers, t: playT, getL: (id) => ({ src: prevCache.get(id), asset: p.assets[id] }), mainSample: ms.at });
+  } else ok = renderSample(bctx, cw, ch, smp, fr, get, p.st, k);
   if (p.st.onion && !playing && smp) {   // 洋蔥皮：前一幀、後一幀半透明疊上來
     const i = origIndex(smp.i), F = frames();
-    for (const j of [i - 1, i + 1]) if (F[j]) { const g = get(F[j]); drawFrame(ctx, g.src, g.asset, F[j], cw, ch, p.st.fit, { alpha: p.st.onionA, k }); }
+    for (const j of [i - 1, i + 1]) if (F[j]) { const g = get(F[j]); drawFrame(bctx, g.src, g.asset, F[j], cw, ch, p.st.fit, { alpha: p.st.onionA, k }); }
   }
-  if (p.subs && p.subs.length) drawSubs(ctx, cw, ch, p.subs, playT);   // 字幕（3c）
+  if (p.subs && p.subs.length) drawSubs(bctx, cw, ch, p.subs, playT);   // 字幕（3c）
+  // 圖都好了才換上畫面；還沒好就留著上一個畫面（prevCache.onload 會再叫一次 draw）
+  //   計時是「同一格等了多久」：播放中換到別格就重新算，不然電腦慢、連續幾格都還沒好時，時間一到又會開始閃
+  const now = performance.now(), hk = smp ? fr[smp.i].id + '|' + smp.j : '';
+  if (ok) { holdFrom = 0; holdKey = ''; }
+  else if (holdKey !== hk || !holdFrom) {
+    holdKey = hk; holdFrom = now;
+    clearTimeout(holdTimer); holdTimer = setTimeout(requestDraw, HOLD_MS + 30);   // 圖載入失敗不會有 onload，時間到自己再畫一次
+  }
+  if (ok || mustShow || resized || now - holdFrom > HOLD_MS) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'copy'; ctx.drawImage(back, 0, 0); ctx.globalCompositeOperation = 'source-over';
+    mustShow = false;
+  }
+  if (playing && smp) preload(fr, s, smp.i, p);
   const f = smp && fr[smp.i];
   const b = $('#badge');
   b.hidden = !f; if (f) { b.textContent = f.kind === 'gen' ? t('補幀產生（{0}）', f.gen && f.gen.engine === 'ai' ? t('AI') : t('光流')) : (smp.j >= 0 ? t('過渡中（不是補幀）') : (hideGen ? t('比較：只看原圖') + '・' : '') + assetOf(f).name); b.className = 'badge' + (f.kind === 'gen' ? ' gen' : ''); }
