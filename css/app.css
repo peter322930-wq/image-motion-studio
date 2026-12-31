@@ -1,5 +1,5 @@
 /* 圖片序列動畫工作室：深色為主，淺色模式 .ims.light */
-.ims { --bg:#0e0f12; --pan:#16181d; --pan2:#1d2027; --line:#2a2e37; --ink:#e8e6e1; --mute:#9a9ca3; --acc:#c9a45a; --gen:#5ab0c9; --bad:#e0645a; --ok:#6cc08a;
+.ims { --bg:#0e0f12; --pan:#16181d; --pan2:#1d2027; --line:#2a2e37; --ink:#e8e6e1; --mute:#9a9ca3; --acc:#c79743; --gen:#5ab0c9; --bad:#e0645a; --ok:#6cc08a;
   background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:12px; overflow:hidden;
   display:grid; grid-template-columns:230px minmax(0,1fr) 290px; grid-template-rows:auto minmax(150px,1fr) auto;
   grid-template-areas:"top top top" "lib view side" "tl tl tl"; height:var(--ims-h, min(900px, calc(100vh - 40px))); min-height:440px; font-size:14px; position:relative; }

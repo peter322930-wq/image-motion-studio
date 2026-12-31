@@ -654,7 +654,7 @@ function syncSide() {
   if (f) {
     const a = assetOf(f);
     $('#frameInfo').textContent = t('第 {0} 張：{1}（{2}×{3}）', i + 1, a.name, a.w, a.h) + (sel.size > 1 ? t('；選了 {0} 張', sel.size) : '');
-    $('#fMsAuto').checked = f.ms == null; $('#fMs').value = Math.round(frameMs(scn([f])[0], p.st)); $('#fMs').disabled = f.ms == null;
+    $('#fMsAuto').checked = f.ms == null; $('#fMs').value = Math.round(frameMs(scn([f])[0], p.st));   // 12-31 主人要的：不鎖住，直接輸入就變成自訂時間
     $('#fX').value = f.tx; $('#fXn').value = num(f.tx * 100, 1);
     $('#fY').value = f.ty; $('#fYn').value = num(f.ty * 100, 1);
     $('#fS').value = f.sc; $('#fSn').value = Math.round(f.sc * 100);
@@ -688,7 +688,7 @@ bindRange('fX', 'fXn', 'tx', (v) => num(v * 100, 1), (v) => v / 100);
 bindRange('fY', 'fYn', 'ty', (v) => num(v * 100, 1), (v) => v / 100);
 bindRange('fS', 'fSn', 'sc', (v) => Math.round(v * 100), (v) => Math.max(0.01, v / 100));
 bindRange('fR', 'fRn', 'rot', (v) => num(v, 1), (v) => v);
-$('#fMsAuto').onchange = (e) => store.commit((p) => { const f = curF(p); if (f) f.ms = e.target.checked ? null : Math.round(1000 / p.st.fps); });
+$('#fMsAuto').onchange = (e) => { const ids = new Set(sel); store.commit((p) => { const v = e.target.checked ? null : Math.round(1000 / p.st.fps), f = curF(p); if (f) f.ms = v; p.frames.forEach((x) => { if (ids.has(x.id) && ids.size > 1) x.ms = v; }); }); };
 $('#fMs').onchange = (e) => { const ids = new Set(sel); store.commit((p) => { const v = Math.max(10, Math.min(60000, +e.target.value || 100)); const f = curF(p); if (f) f.ms = v; p.frames.forEach((x) => { if (ids.has(x.id) && ids.size > 1) x.ms = v; }); }); };
 $('#fTr').onchange = (e) => store.commit((p) => { const f = curF(p); if (!f) return; f.trans = { type: e.target.value, ms: e.target.value === 'cut' ? 0 : f.trans.ms || Math.min(300, Math.round(frameMs(f, p.st))) }; });
 $('#fTrMs').onchange = (e) => store.commit((p) => { const f = curF(p); if (f) f.trans.ms = Math.max(0, +e.target.value || 0); });
